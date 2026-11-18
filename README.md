@@ -27,9 +27,16 @@ A macOS menu bar app for quickly switching between mirrored and extended display
 
 ## Usage
 
-1. Click the menu bar icon (two rectangles symbol)
-2. Select either "Mirrored Mode" or "Extended Mode"
-3. The display configuration will be applied automatically
+1. If the menu bar is hidden, move the pointer to the very top edge of the screen
+   and wait for macOS to reveal it.
+2. Click the Display Manager icon (the two rectangles) in the menu bar.
+3. Select **Mirrored Mode** or **Extended Mode**. The display configuration is
+   applied automatically.
+
+The Display Manager icon may be unreachable above another app's full-screen
+window, even when the menu bar appears. If you can't reach the icon there,
+exit that app's full-screen mode or switch to a desktop Space, then click the
+icon in the menu bar.
 
 With the laptop open and one external display connected:
 
