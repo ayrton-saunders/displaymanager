@@ -10,7 +10,7 @@ This is an Xcode project — there is no SwiftPM manifest. Build, test, and lint
 # Build (Debug)
 xcodebuild -project DisplayManager.xcodeproj -scheme DisplayManager -configuration Debug build
 
-# Run the unit tests (DisplayManagerTests — pure DisplayParser logic, no UI)
+# Run the hostless unit tests (parser and fake-displayplacer tests, no UI)
 xcodebuild test -project DisplayManager.xcodeproj -scheme DisplayManager -destination 'platform=macOS'
 
 # Lint (config in .swiftlint.yml; install with `brew install swiftlint`)
@@ -21,7 +21,7 @@ swiftlint
 # Accessibility/Screen Recording permissions tied to the bundle path.
 ```
 
-There is a `DisplayManagerTests` target (`DisplayManager.xctestplan`) covering the pure parsing/mode-detection helpers in `DisplayParser.swift`; the UI layer is not unit-tested. CI runs build, test, and lint.
+The `DisplayManagerTests` target (`DisplayManager.xctestplan`) covers parser helpers and arrangement restoration through a fake `displayplacer`; it does not launch the app or change physical displays. CI runs build, test, and lint.
 
 Runtime dependency: `displayplacer` must be installed (`brew install displayplacer`). The app probes `/opt/homebrew/bin`, `/usr/local/bin`, then `/usr/bin` — there is no PATH lookup, so non-standard install locations are not supported.
 
@@ -39,7 +39,7 @@ A handful of small Swift files do the entire job (all under `DisplayManager/`):
 
 The displayplacer interaction is the only non-trivial logic. Two things to be aware of before editing it:
 
-1. **Extended-mode restoration replays a persisted snapshot.** Whenever the app observes an extended configuration — on launch in `refreshMode`, when mirroring from extended, or when the display arrangement changes while running (an `NSApplication.didChangeScreenParametersNotification` observer re-runs `refreshMode`) — `captureExtendedConfigIfPresent` stashes the raw `displayplacer` argument strings, via the pure `DisplayParser.extendedConfigArguments`, into `UserDefaults` under `savedExtendedConfig`. Un-mirroring replays those exact arguments, so the real arrangement (e.g. the Dell's `origin:(-423,-1440)`) is reproduced precisely, and only when `terminationStatus == 0` is the mode considered changed. There is **no hardcoded fallback**. Before replaying, `DisplayParser.savedConfigIsRestorable` checks that every display the saved config references is still connected (reusing the `displayplacer list` output already fetched) — guarding against replaying stale IDs after a monitor swap. If nothing has been captured yet, or the saved displays are no longer attached, `parseExtendedCommand` shows an alert asking the user to establish the layout once rather than guessing. The persisted snapshot survives app restarts.
+1. **Extended-mode restoration replays a persisted snapshot.** On launch or an idle screen-change poll, and just before mirroring from extended, `captureExtendedConfigIfPresent` stashes the raw `displayplacer` argument strings, via `DisplayParser.extendedConfigArguments`, into `UserDefaults` under `savedExtendedConfig`. Polls during a mode switch are skipped because `displayplacer` may briefly expose an intermediate extended layout. Un-mirroring replays those exact arguments, so the real arrangement (e.g. the Dell's `origin:(-423,-1440)`) is reproduced precisely, and only when `terminationStatus == 0` is the mode considered changed. There is **no hardcoded fallback**. Before replaying, `DisplayParser.savedConfigIsRestorable` checks that every display the saved config references is still connected (reusing the `displayplacer list` output already fetched) — guarding against replaying stale IDs after a monitor swap. If nothing has been captured yet, or the saved displays are no longer attached, `parseExtendedCommand` shows an alert asking the user to establish the layout once rather than guessing. The persisted snapshot survives app restarts.
 2. **Mode detection is heuristic.** A single config with a `+` in the `id:` field means mirrored; two separate configs means extended. Mirroring identifies the built-in screen by the `Type: ... built in screen` metadata and its persistent ID, not by origin or mirror-ID order. It uses the laptop's extended resolution/scaling (from the saved snapshot if already mirrored), sets it first in the mirror group, and sets `origin:(0,0)` explicitly. Anything beyond two displays is not handled.
 
 Errors surface as `NSAlert` modals from `showAlert(_:)`. Verbose `print(...)` debug output goes to Console.app — useful when display parsing misbehaves.

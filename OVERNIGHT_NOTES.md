@@ -24,3 +24,24 @@ Xcode 26.2, arm64 macOS destination, unsigned Debug build; worktree-local `HOME`
 Build and test each reported `Metadata extraction skipped. No AppIntents.framework dependency found.` Local logs and the test result bundle are under ignored `build/gnhf-verification/`.
 
 The test target is hostless; neither app build was launched or installed, and no valid display profile was run. An attempted `displayplacer help` probe produced no useful output; only `--help` is recognized by 1.4.0, and the bare token enters profile parsing without a value for the `h` field. The API review used installed documentation, SDK headers and disassembly instead of running another CLI probe. No on-device visual check or live display transition was performed. Confirm the border and Dell-main restore only after the owner approves a signed installation and live test.
+
+## Iteration 2: Preserve the Dell-primary snapshot during a switch
+
+**Reproduction.** A new hostless test runs the real manager and its `Process.waitUntilExit()` path with a fake displayplacer executable, private notification center, and a fresh defaults suite. It captures the Dell-primary desk layout, starts from a Dell-source mirror, then posts a screen-change notification while the fake is still waiting in its temporary laptop-primary extended state. Before the fix, the subsequent Extended action replayed the laptop at `(0,0)` and the Dell at `(-423,-1440)`, instead of the saved Dell at `(0,0)` and laptop at `(423,1440)`. The mirror command itself was already correct. This reproduces the application-level race without assuming the same notification timing on every physical setup.
+
+**Fix.** The manager skips automatic polls during its own mode switch and discards any poll that was already waiting when the switch began. It still captures the real extended layout just before mirroring and learns later user changes while idle. The same test now verifies the laptop-first mirror command, exact Dell-primary restore arguments, and continued capture of later layout changes. Persistent IDs, saved scaling, and the existing disconnected-display guard are unchanged.
+
+### Validation
+
+Same unsigned Xcode build and isolated home/temp paths as iteration 1. Full logs and `.xcresult` bundles are under ignored `build/gnhf-verification/iteration-2/`.
+
+| Check | Result |
+| --- | --- |
+| Focused regression before the fix (`-only-testing:DisplayManagerTests/DisplayManagerTests`) | `** TEST FAILED **`; one failure on the replayed primary and origins (`red.log`) |
+| Debug build | `** BUILD SUCCEEDED **` (`build.log`) |
+| Hostless test suite (`-parallel-testing-enabled NO`) | `** TEST SUCCEEDED **`; 32 passed, 0 failed, 0 skipped (`test.log`, `test-summary.json`) |
+| Focused regression, repeated (`-test-iterations 5`) | 5 of 5 passed (`repeated.log`) |
+| SwiftLint 0.65.1 (`lint --reporter github-actions-logging --no-cache`) | `Done linting! Found 0 violations, 0 serious in 5 files.` (`lint.log`) |
+| `git diff --check` | Passed |
+
+The only build/test warning was `Metadata extraction skipped. No AppIntents.framework dependency found.` No physical displays were switched; the app was not installed, restarted, or launched. The tests verify source, origin, scaling requests, and replay, not the display driver's final image. If the old app already overwrote the Dell-primary snapshot, reestablish the desired extended arrangement in System Settings once before switching. Signed installation and visual confirmation still require approval.
