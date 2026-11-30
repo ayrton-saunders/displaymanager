@@ -2,8 +2,22 @@ import Foundation
 import Combine
 import AppKit
 
+@MainActor
 class DisplayManager: ObservableObject {
     @Published var currentMode: DisplayMode = .unknown
+
+    private let defaults: UserDefaults
+    private let displayplacerPathOverride: String?
+    private var displayplacerPath: String? {
+        displayplacerPathOverride ?? [
+            "/opt/homebrew/bin/displayplacer",
+            "/usr/local/bin/displayplacer",
+            "/usr/bin/displayplacer"
+        ].first(where: { FileManager.default.fileExists(atPath: $0) })
+    }
+
+    private var isSwitchingMode = false
+    private var modeSwitchGeneration = 0
 
     /// The last real extended arrangement we observed, as verbatim `displayplacer`
     /// argument strings. Persisted so it survives app restarts — the previous
@@ -11,8 +25,8 @@ class DisplayManager: ObservableObject {
     /// hardcoded-origin fallback and caused the external display to jump.
     private let savedConfigKey = "savedExtendedConfig"
     private var savedExtendedConfig: [String] {
-        get { UserDefaults.standard.stringArray(forKey: savedConfigKey) ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: savedConfigKey) }
+        get { defaults.stringArray(forKey: savedConfigKey) ?? [] }
+        set { defaults.set(newValue, forKey: savedConfigKey) }
     }
 
     /// Capture and persist the extended arrangement whenever we see one, so it can
@@ -24,7 +38,14 @@ class DisplayManager: ObservableObject {
         }
     }
 
-    init() {
+    init(
+        displayplacerPath: String? = nil,
+        defaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default
+    ) {
+        self.displayplacerPathOverride = displayplacerPath
+        self.defaults = defaults
+
         // Process.waitUntilExit() pumps the run loop. Running it inside
         // @StateObject construction re-enters SwiftUI's view-graph setup
         // and trips AttributeGraph cycle warnings. Defer to the next turn.
@@ -34,25 +55,22 @@ class DisplayManager: ObservableObject {
 
         // Re-poll whenever the display arrangement changes while the app is
         // running, so a layout the user sets up in System Settings is captured
-        // automatically (refreshMode persists any extended config it sees).
-        NotificationCenter.default.addObserver(
+        // automatically (refreshMode persists extended configs outside our own switches).
+        notificationCenter.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.refreshMode()
+            // The observer is delivered on OperationQueue.main.
+            MainActor.assumeIsolated {
+                self?.refreshMode()
+            }
         }
     }
 
     private func refreshMode() {
-        let possiblePaths = [
-            "/opt/homebrew/bin/displayplacer",
-            "/usr/local/bin/displayplacer",
-            "/usr/bin/displayplacer"
-        ]
-        guard let path = possiblePaths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
-            return
-        }
+        guard !isSwitchingMode, let path = displayplacerPath else { return }
+        let generation = modeSwitchGeneration
 
         let task = Process()
         task.executableURL = URL(fileURLWithPath: path)
@@ -69,9 +87,10 @@ class DisplayManager: ObservableObject {
         }
 
         let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: outputData, encoding: .utf8) else {
-            return
-        }
+        // A switch can re-enter this poll's wait. Discard any pre-switch poll
+        // rather than publish a stale layout after the switch finishes.
+        guard modeSwitchGeneration == generation,
+              let output = String(data: outputData, encoding: .utf8) else { return }
         let displays = DisplayParser.parseDisplays(output)
         currentMode = DisplayParser.detectMode(displays)
         captureExtendedConfigIfPresent(output)
@@ -87,17 +106,19 @@ class DisplayManager: ObservableObject {
     }
     
     private func executeDisplayplacer(mirror: Bool) {
-        let possiblePaths = [
-            "/opt/homebrew/bin/displayplacer",
-            "/usr/local/bin/displayplacer",
-            "/usr/bin/displayplacer"
-        ]
-        
-        guard let path = possiblePaths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+        guard !isSwitchingMode else { return }
+        guard let path = displayplacerPath else {
             showAlert(message: "displayplacer not found. Please install it using: brew install displayplacer")
             return
         }
-        
+
+        // displayplacer may briefly unmirror before applying the new profile.
+        // waitUntilExit() pumps the run loop, so a screen-change notification can
+        // observe that temporary layout. Never let it replace the desk snapshot.
+        isSwitchingMode = true
+        modeSwitchGeneration &+= 1
+        defer { isSwitchingMode = false }
+
         if mirror {
             executeMirrorCommand(displayplacerPath: path)
         } else {

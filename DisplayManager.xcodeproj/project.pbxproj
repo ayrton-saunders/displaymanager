@@ -16,6 +16,7 @@
 		34B7AEBC2FB1370500F34F3E /* Exceptions for "DisplayManager" folder in "DisplayManagerTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				DisplayManager.swift,
 				DisplayParser.swift,
 			);
 			target = 34B7AEAA2FB1368D00F34F3E /* DisplayManagerTests */;
